@@ -6,7 +6,7 @@ import { PreloadAllModules, RouterModule, Routes } from '@angular/router';
  * побочный эффект правильный, главная собирается из локальных данных и
  * потому не может быть пустой при 500 от API.
  */
-const routes: Routes = [
+export const APP_ROUTES: Routes = [
   { path: '', redirectTo: 'diary', pathMatch: 'full' },
   { path: 'diary', loadChildren: () => import('./pages/diary/diary.module').then((m) => m.DiaryPageModule) },
   {
@@ -15,8 +15,22 @@ const routes: Routes = [
   },
   { path: 'search', loadChildren: () => import('./pages/search/search.module').then((m) => m.SearchPageModule) },
   { path: 'profile', loadChildren: () => import('./pages/profile/profile.module').then((m) => m.ProfilePageModule) },
-  { path: 'movie/:id', loadChildren: () => import('./pages/media/media.module').then((m) => m.MediaPageModule) },
-  { path: 'tv/:id', loadChildren: () => import('./pages/media/media.module').then((m) => m.MediaPageModule) },
+  {
+    path: 'movie/:id',
+    // Тип медиа передаётся ЯВНО через data. Определять его из
+    // routeConfig.path внутри MediaPage нельзя: компонент живёт в lazy-модуле
+    // на пути '', поэтому routeConfig.path === '' и любое условие
+    // startsWith('tv') всегда false. Следствие было тяжёлое: каждый сериал
+    // открывался как фильм с тем же числом, а у TMDb id фильмов и сериалов —
+    // разные пространства, то есть tv:1396 и movie:1396 это разные тайтлы.
+    data: { mediaKind: 'movie' },
+    loadChildren: () => import('./pages/media/media.module').then((m) => m.MediaPageModule),
+  },
+  {
+    path: 'tv/:id',
+    data: { mediaKind: 'tv' },
+    loadChildren: () => import('./pages/media/media.module').then((m) => m.MediaPageModule),
+  },
   {
     path: 'tv/:id/season/:seasonNumber',
     loadChildren: () => import('./pages/season/season.module').then((m) => m.SeasonPageModule),
@@ -41,7 +55,7 @@ const routes: Routes = [
 ];
 
 @NgModule({
-  imports: [RouterModule.forRoot(routes, { preloadingStrategy: PreloadAllModules, scrollPositionRestoration: 'top' })],
+  imports: [RouterModule.forRoot(APP_ROUTES, { preloadingStrategy: PreloadAllModules, scrollPositionRestoration: 'top' })],
   exports: [RouterModule],
 })
 export class AppRoutingModule {}

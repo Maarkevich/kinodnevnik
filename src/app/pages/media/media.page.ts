@@ -1,5 +1,5 @@
 import { Component, OnInit } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AlertController, ModalController, ToastController } from '@ionic/angular';
 import { MediaKind, MediaSnapshot } from '../../models/storage.models';
 import { CatalogService, MediaDetails } from '../../services/catalog.service';
@@ -35,6 +35,7 @@ export class MediaPage implements OnInit {
 
   constructor(
     private readonly route: ActivatedRoute,
+    private readonly router: Router,
     private readonly catalog: CatalogService,
     private readonly diary: DiaryService,
     private readonly watchlist: WatchlistService,
@@ -46,9 +47,17 @@ export class MediaPage implements OnInit {
     private readonly titles: TitleDisplayService,
   ) {}
 
+  /** Страховка на случай, если data не дошла (например, маршрут добавили без неё). */
+  private inferFromUrl(): MediaKind {
+    const first = (this.router.url ?? '').split('?')[0].split('/').filter(Boolean)[0];
+    return first === 'tv' ? 'tv' : 'movie';
+  }
+
   async ngOnInit(): Promise<void> {
-    const path = this.route.snapshot.routeConfig?.path ?? '';
-    this.kind = path.startsWith('tv') ? 'tv' : 'movie';
+    // data наследуется пустым путём дочернего маршрута (paramsInheritanceStrategy
+    // 'emptyOnly' по умолчанию) — поэтому читаем именно её.
+    const declared = this.route.snapshot.data['mediaKind'];
+    this.kind = declared === 'tv' ? 'tv' : declared === 'movie' ? 'movie' : this.inferFromUrl();
     this.id = Number(this.route.snapshot.paramMap.get('id') ?? 0);
 
     await this.titles.load();

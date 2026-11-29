@@ -207,7 +207,7 @@ kd-metric-card {
 
 .kd-heatmap {
   display: grid;
-  grid-template-columns: repeat(53, 1fr);
+  grid-template-columns: repeat(53, minmax(0, 1fr));
   grid-auto-flow: column;
   gap: 2px;
   overflow-x: auto;

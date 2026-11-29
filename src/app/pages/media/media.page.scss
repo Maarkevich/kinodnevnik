@@ -50,7 +50,7 @@
 
 .kd-body {
   display: grid;
-  grid-template-columns: 118px 1fr;
+  grid-template-columns: 118px minmax(0, 1fr);
   gap: 16px;
   padding: 16px;
   max-width: 920px;

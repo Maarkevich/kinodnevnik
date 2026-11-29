@@ -30,25 +30,25 @@
    Эталон — три в ряд, как в «Русских сериалах». */
 .kd-grid {
   display: grid;
-  grid-template-columns: repeat(var(--kd-grid-cols, 3), 1fr);
+  grid-template-columns: repeat(var(--kd-grid-cols, 3), minmax(0, 1fr));
   gap: 12px;
 }
 
 @media (min-width: 600px) {
   .kd-grid {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 @media (min-width: 900px) {
   .kd-grid {
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
 .kd-skeleton-grid {
   display: grid;
-  grid-template-columns: repeat(var(--kd-grid-cols, 3), 1fr);
+  grid-template-columns: repeat(var(--kd-grid-cols, 3), minmax(0, 1fr));
   gap: 12px;
 }
 
