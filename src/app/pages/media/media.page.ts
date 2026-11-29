@@ -1,20 +1,18 @@
 import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { ModalController, ToastController } from '@ionic/angular';
-import { MediaKind } from '../../models/storage.models';
+import { AlertController, ModalController, ToastController } from '@ionic/angular';
+import { MediaKind, MediaSnapshot } from '../../models/storage.models';
 import { CatalogService, MediaDetails } from '../../services/catalog.service';
 import { DiaryService } from '../../services/diary.service';
 import { PosterService } from '../../services/poster.service';
 import { RuLocaleService } from '../../services/ru-locale.service';
 import { TitleDisplayService } from '../../services/title-display.service';
+import { WatchlistService } from '../../services/watchlist.service';
 import { QuickLogComponent, QuickLogDraft } from '../../shared/quick-log/quick-log.component';
 
 /**
- * Карточка тайтла.
- *
- * Ключевое отличие от донора (их дефект T-05): экран строится из локального
- * снимка и не бывает пустым, если тайтл уже есть в дневнике. Сеть лишь
- * дополняет то, что уже известно.
+ * Карточка тайтла. Локальный снимок показывается всегда, сеть лишь обогащает
+ * его — экран не бывает пустым, если тайтл уже есть в дневнике (10.2).
  */
 @Component({
   selector: 'app-media',
@@ -26,87 +24,82 @@ export class MediaPage implements OnInit {
   kind: MediaKind = 'movie';
   id = 0;
 
-  details: MediaDetails | null = null;
-  /** true, когда показываем локальный снимок, а не ответ сети. */
-  partial = false;
   loading = true;
   failed = false;
   noKey = false;
+  partial = false;
 
+  snapshot: MediaSnapshot | null = null;
+  details: MediaDetails | null = null;
   logsForTitle = 0;
 
   constructor(
     private readonly route: ActivatedRoute,
     private readonly catalog: CatalogService,
     private readonly diary: DiaryService,
+    private readonly watchlist: WatchlistService,
     private readonly modal: ModalController,
     private readonly toast: ToastController,
-    public readonly locale: RuLocaleService,
+    private readonly alert: AlertController,
     public readonly poster: PosterService,
-    public readonly titles: TitleDisplayService,
+    public readonly locale: RuLocaleService,
+    private readonly titles: TitleDisplayService,
   ) {}
 
   async ngOnInit(): Promise<void> {
-    this.kind = this.route.snapshot.url.join('/') === 'tv' ? 'tv' : 'movie';
+    const path = this.route.snapshot.routeConfig?.path ?? '';
+    this.kind = path.startsWith('tv') ? 'tv' : 'movie';
     this.id = Number(this.route.snapshot.paramMap.get('id') ?? 0);
-    if (this.route.snapshot.routeConfig?.path?.startsWith('tv')) {
-      this.kind = 'tv';
-    }
 
     await this.titles.load();
+    if (!this.watchlist.snapshot.length) {
+      await this.watchlist.load();
+    }
 
-    // 1. Локальный снимок — мгновенно, без сети.
-    const cached = await this.catalog.cachedSnapshot(this.kind, this.id);
-    if (cached) {
+    this.noKey = !this.catalog.hasKey();
+
+    const local = await this.catalog.cachedSnapshot(this.kind, this.id);
+    if (local) {
+      this.snapshot = local;
       this.details = {
-        snapshot: cached,
+        snapshot: local,
         overview: '',
-        runtimeMinutes: cached.runtime_minutes ?? null,
+        runtimeMinutes: local.runtime_minutes ?? null,
         seasons: null,
-        directors: cached.directors ?? [],
+        seasonList: [],
+        directors: local.directors ?? [],
         cast: [],
         where: null,
         ruTitleSource: 'none',
       };
       this.partial = true;
+      this.loading = false;
     }
 
-    // 2. Свежие данные, если есть ключ и сеть.
     const fresh = await this.catalog.details(this.kind, this.id);
     if (fresh) {
       this.details = fresh;
+      this.snapshot = fresh.snapshot;
       this.partial = false;
-    } else if (!cached) {
+      this.failed = false;
+    } else if (!local) {
       this.failed = true;
-      this.noKey = !this.catalog.hasKey?.();
     }
 
     this.logsForTitle = this.diary.snapshot.filter((e) => e.id === this.id && e.media_type === this.kind).length;
     this.loading = false;
-
-    if (this.details?.snapshot.poster) {
-      this.poster.warm([
-        { path: this.details.snapshot.poster, kind: 'poster' },
-        { path: this.details.snapshot.backdrop, kind: 'backdrop' },
-      ]);
-    }
-  }
-
-  get snapshot() {
-    return this.details?.snapshot ?? null;
   }
 
   get title() {
-    const s = this.snapshot;
-    if (!s) {
-      return { primary: 'Тайтл не найден', secondary: null, overridden: false };
+    if (!this.snapshot) {
+      return { primary: '', secondary: null, overridden: false };
     }
     return this.titles.resolve({
-      kind: s.media_type,
-      id: s.id,
-      titleRu: s.titleRu,
-      titleOriginal: s.titleOriginal,
-      titleLocalized: s.title,
+      kind: this.kind,
+      id: this.id,
+      titleRu: this.snapshot.titleRu,
+      titleOriginal: this.snapshot.titleOriginal,
+      titleLocalized: this.snapshot.title,
     });
   }
 
@@ -115,33 +108,35 @@ export class MediaPage implements OnInit {
   }
 
   get releaseText(): string {
-    return this.snapshot?.release_date ? this.locale.dateMedium(this.snapshot.release_date) : '';
-  }
-
-  /** 10-балльная шкала TMDb приводится к нашим 5 звёздам. */
-  get communityRating(): string {
-    const v = this.snapshot?.tmdbVoteAverage;
-    return v ? (v / 2).toFixed(1).replace('.', ',') : '';
+    return this.locale.dateMedium(this.snapshot?.release_date ?? null);
   }
 
   get votes(): string {
-    const v = this.snapshot?.tmdbVoteCount ?? 0;
-    return this.locale.integer(v);
+    return this.locale.integer(this.snapshot?.tmdbVoteCount ?? null);
   }
 
+  get communityRating(): string {
+    const v = this.snapshot?.tmdbVoteAverage;
+    return v ? this.locale.decimal(v, 1) : '';
+  }
+
+  get inWatchlist(): boolean {
+    return this.watchlist.hasMedia(this.kind, this.id);
+  }
+
+  /** «Записать просмотр» — всегда НОВАЯ запись (пересмотр не перетирает прежний). */
   async log(): Promise<void> {
-    const s = this.snapshot;
-    if (!s) {
+    if (!this.snapshot) {
       return;
     }
     const draft: QuickLogDraft = {
-      id: s.id,
-      kind: s.media_type,
-      title: s.title,
-      titleOriginal: s.titleOriginal,
-      titleRu: s.titleRu,
-      poster: s.poster,
-      snapshot: s,
+      id: this.id,
+      kind: this.kind,
+      title: this.snapshot.title,
+      titleOriginal: this.snapshot.titleOriginal,
+      titleRu: this.snapshot.titleRu,
+      poster: this.snapshot.poster,
+      snapshot: this.snapshot,
     };
     const m = await this.modal.create({ component: QuickLogComponent, componentProps: { data: draft }, cssClass: 'kd-sheet-glass' });
     await m.present();
@@ -149,28 +144,55 @@ export class MediaPage implements OnInit {
     this.logsForTitle = this.diary.snapshot.filter((e) => e.id === this.id && e.media_type === this.kind).length;
   }
 
-  async saveManualTitle(): Promise<void> {
-    const s = this.snapshot;
-    if (!s) {
+  async toggleWatchlist(): Promise<void> {
+    if (!this.snapshot) {
       return;
     }
-    const input = window.prompt('Русское название (сохранится только на этом устройстве)', s.titleRu ?? '');
-    if (input === null) {
-      return;
-    }
-    const value = input.trim();
-    if (!value) {
-      return;
-    }
-    await this.titles.set(s.media_type, s.id, value);
-    s.titleRu = value;
-    s.title = value;
+    const added = await this.watchlist.toggle(this.snapshot);
     const t = await this.toast.create({
-      message: 'Название сохранено на устройстве',
-      duration: 2200,
+      message: added ? 'Добавлено в «Хочу посмотреть»' : 'Убрано из «Хочу посмотреть»',
+      duration: 2000,
       position: 'bottom',
       cssClass: 'kd-toast-glass',
     });
     await t.present();
+  }
+
+  openSeason(seasonNumber: number): void {
+    // навигация обрабатывается routerLink в шаблоне
+  }
+
+  /** Ручное русское название — через стилизованный алерт, а не window.prompt. */
+  async saveManualTitle(): Promise<void> {
+    const alert = await this.alert.create({
+      header: 'Русское название',
+      message: 'Если источник не дал перевода, впишите свой вариант.',
+      cssClass: 'kd-alert-glass',
+      inputs: [
+        {
+          name: 'titleRu',
+          type: 'text',
+          placeholder: 'Название по-русски',
+          value: this.snapshot?.titleRu ?? '',
+        },
+      ],
+      buttons: [
+        { text: 'Отмена', role: 'cancel' },
+        {
+          text: 'Сохранить',
+          handler: (data) => {
+            const value = String(data?.titleRu ?? '').trim();
+            if (value) {
+              void this.titles.set(this.kind, this.id, value).then(() => {
+                if (this.snapshot) {
+                  this.snapshot = { ...this.snapshot, titleRu: value, title: value };
+                }
+              });
+            }
+          },
+        },
+      ],
+    });
+    await alert.present();
   }
 }

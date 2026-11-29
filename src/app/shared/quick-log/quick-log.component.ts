@@ -9,6 +9,8 @@ import { SettingsService } from '../../services/settings.service';
 import { TitleDisplayService } from '../../services/title-display.service';
 
 export interface QuickLogDraft {
+  /** Передан только при ПРАВКЕ существующей записи. Без него — новая запись. */
+  entryId?: string;
   id: number;
   kind: MediaKind;
   title: string;
@@ -41,7 +43,7 @@ export interface QuickLogDraft {
       <div class="kd-ql-body">
         <div class="kd-ql-head">
           <div class="kd-ql-poster kd-poster-interactive">
-            <img *ngIf="data.poster" [src]="poster.url(data.poster, 'poster')" [alt]="title.primary" />
+            <img *ngIf="data.poster" [src]="poster.url(data.poster, 'poster')" [alt]="title.primary" kdImgFallback [kdImgLabel]="title.primary" />
             <div *ngIf="!data.poster" class="kd-poster-fallback">{{ poster.initial(title.primary) }}</div>
           </div>
           <div class="kd-ql-names">
@@ -189,10 +191,12 @@ export class QuickLogComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     await this.titles.load();
-    // Правка существующей записи: подтягиваем то, что уже сохранено.
-    const found = this.diary.snapshot.find(
-      (e) => e.id === this.data.id && e.media_type === this.data.kind && !e.dateUnknown,
-    );
+    // Правка существующей записи — ТОЛЬКО когда передан явный entryId.
+    // Без него это НОВАЯ запись (пересмотр), а не редактирование последней:
+    // иначе «Записать ещё раз» перетирал прежний просмотр (спецификация, 8.4).
+    const found = this.data.entryId
+      ? this.diary.snapshot.find((e) => e.entryId === this.data.entryId)
+      : undefined;
     if (found) {
       this.existing = found;
       this.rating = found.rating ?? null;

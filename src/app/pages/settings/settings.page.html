@@ -67,6 +67,14 @@
         </select>
       </label>
 
+      <label class="kd-field">
+        <span>Обложки в ряд (подборки и поиск)</span>
+        <select class="kd-select" [value]="current.gridColumns" (change)="setGridColumns($any($event.target).value)">
+          <option value="3">Три в ряд</option>
+          <option value="2">Две в ряд</option>
+        </select>
+      </label>
+
       <ion-item class="kd-toggle">
         <ion-label>Затенять просмотренное</ion-label>
         <ion-toggle [checked]="current.fadeWatched" (ionChange)="setFade($event.detail.checked)"></ion-toggle>
@@ -149,6 +157,11 @@
         </ion-button>
         <ion-button size="small" fill="outline" (click)="clearApiCache()">Очистить кэш TMDb</ion-button>
       </div>
+
+      <p class="kd-hint kd-hint--small">
+        «Очистить кэш TMDb» удаляет только временные ответы источника. Записи о
+        просмотрах, статистика и «Хочу посмотреть» не стираются.
+      </p>
 
       <p class="kd-hint kd-hint--small" *ngIf="storage.persisted !== true">
         На iPhone закрепление не поддерживается браузером — вместо него добавьте

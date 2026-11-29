@@ -3,6 +3,7 @@ import { environment } from '../../environments/environment';
 import { COLLECTIONS, Collection, findCollection } from '../data/collections.config';
 import { MediaKind, MediaSnapshot } from '../models/storage.models';
 import { DbService } from './db.service';
+import { SettingsService } from './settings.service';
 import { TmdbService } from './tmdb.service';
 import { normalizeTitle } from './title-match';
 
@@ -16,8 +17,11 @@ interface RawMedia {
   original_name?: string;
   poster_path?: string | null;
   backdrop_path?: string | null;
+  still_path?: string | null;
   release_date?: string;
   first_air_date?: string;
+  air_date?: string;
+  episode_number?: number;
   genre_ids?: number[];
   genres?: { id: number; name: string }[];
   original_language?: string;
@@ -27,6 +31,7 @@ interface RawMedia {
   runtime?: number;
   episode_run_time?: number[];
   number_of_seasons?: number;
+  seasons?: { season_number: number; name: string; episode_count: number; air_date?: string | null }[];
   credits?: {
     crew?: { job: string; department: string; name: string }[];
     cast?: { name: string; character: string; profile_path: string | null; order: number }[];
@@ -50,11 +55,19 @@ export interface WatchWhere {
   rent: { name: string; logo: string | null }[];
 }
 
+export interface SeasonRef {
+  number: number;
+  name: string;
+  episodeCount: number;
+}
+
 export interface MediaDetails {
   snapshot: MediaSnapshot;
   overview: string;
   runtimeMinutes: number | null;
   seasons: number | null;
+  /** Список сезонов для навигации к сериям (только сериалы). */
+  seasonList: SeasonRef[];
   directors: string[];
   cast: { name: string; character: string; profile: string | null }[];
   where: WatchWhere | null;
@@ -64,6 +77,8 @@ export interface MediaDetails {
 
 export interface SeasonEpisode {
   id: number;
+  /** Порядковый номер серии внутри сезона — его и показываем, и храним в ключе. */
+  episode_number: number;
   name: string;
   overview: string;
   still: string | null;
@@ -134,6 +149,7 @@ export class CatalogService {
   constructor(
     private readonly tmdb: TmdbService,
     private readonly db: DbService,
+    private readonly settings: SettingsService,
   ) {}
 
   collections(): readonly Collection[] {
@@ -146,7 +162,7 @@ export class CatalogService {
       return { items: [], page: 1, total: 0, exhausted: true, error: 'Категория не найдена', fromCache: false };
     }
 
-    const params: Record<string, string> = { sort_by: def.sort_by };
+    const params: Record<string, string> = { sort_by: def.sort_by, include_adult: this.adultFlag() };
     if (def.filters.with_genres) {
       params['with_genres'] = def.filters.with_genres;
     }
@@ -166,7 +182,7 @@ export class CatalogService {
       params,
     );
 
-    const items = (res.data?.results ?? []).map((r) => toSnapshot(r, def.kind));
+    const items = this.applyLanguageFilter((res.data?.results ?? []).map((r) => toSnapshot(r, def.kind)));
     return {
       items,
       page: res.data?.page ?? page,
@@ -182,9 +198,11 @@ export class CatalogService {
       '/trending/all/week',
       { page: String(page) },
     );
-    const items = (res.data?.results ?? [])
-      .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
-      .map((r) => toSnapshot(r, r.media_type as MediaKind));
+    const items = this.applyLanguageFilter(
+      (res.data?.results ?? [])
+        .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
+        .map((r) => toSnapshot(r, r.media_type as MediaKind)),
+    );
 
     return {
       items,
@@ -199,11 +217,13 @@ export class CatalogService {
   async search(query: string, page = 1): Promise<FeedPage> {
     const res = await this.tmdb.get<{ page: number; results: RawMedia[]; total_pages: number }>(
       '/search/multi',
-      { query, page: String(page), include_adult: 'false' },
+      { query, page: String(page), include_adult: this.adultFlag() },
     );
-    const items = (res.data?.results ?? [])
-      .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && (r.title || r.name))
-      .map((r) => toSnapshot(r, r.media_type as MediaKind));
+    const items = this.applyLanguageFilter(
+      (res.data?.results ?? [])
+        .filter((r) => (r.media_type === 'movie' || r.media_type === 'tv') && (r.title || r.name))
+        .map((r) => toSnapshot(r, r.media_type as MediaKind)),
+    );
 
     return {
       items,
@@ -231,16 +251,16 @@ export class CatalogService {
 
     const raw = res.data;
     const snapshot = toSnapshot(raw, kind);
+    // Только режиссёры: department Directing включает и вторых режиссёров,
+    // и сценаристов отдела — их в «Режиссёр» показывать нельзя.
     const directors = (raw.credits?.crew ?? [])
-      .filter((c) => c.job === 'Director' || c.department === 'Directing')
+      .filter((c) => c.job === 'Director')
       .slice(0, 3)
       .map((c) => c.name);
 
     let ruTitleSource: MediaDetails['ruTitleSource'] = snapshot.titleRu ? 'tmdb' : 'none';
 
     // Обогащение русским названием из Shikimori — только для аниме.
-    // Для корейского он даёт ложные совпадения (проверено: «무한도전» →
-    // «Мы — детективы»), поэтому расширение строго ограничено.
     if (!snapshot.titleRu && isAnime(kind, raw)) {
       const alt = await this.shikimoriRuTitle(raw);
       if (alt) {
@@ -252,11 +272,16 @@ export class CatalogService {
 
     const where = await this.watchWhere(kind, id);
 
+    const seasonList: SeasonRef[] = (raw.seasons ?? [])
+      .filter((s) => typeof s.season_number === 'number' && s.season_number > 0)
+      .map((s) => ({ number: s.season_number, name: s.name ?? `Сезон ${s.season_number}`, episodeCount: s.episode_count ?? 0 }));
+
     const details: MediaDetails = {
       snapshot,
       overview: (raw.overview ?? '').trim(),
       runtimeMinutes: raw.runtime ?? raw.episode_run_time?.[0] ?? null,
       seasons: raw.number_of_seasons ?? null,
+      seasonList,
       directors,
       cast: (raw.credits?.cast ?? []).slice(0, 12).map((c) => ({
         name: c.name,
@@ -273,8 +298,7 @@ export class CatalogService {
 
   /**
    * «Где смотреть» (спецификация, 7.6).
-   * Если региона RU в ответе нет — возвращаем null, и блок не рендерится
-   * вообще. Пустая плашка «нет данных» хуже, чем её отсутствие.
+   * Если региона RU в ответе нет — возвращаем null, и блок не рендерится.
    */
   async watchWhere(kind: MediaKind, id: number): Promise<WatchWhere | null> {
     const res = await this.tmdb.get<RawMedia>(`/${kind}/${id}/watch/providers`, {});
@@ -310,27 +334,28 @@ export class CatalogService {
     );
   }
 
-  /** Нужен ли ключ вообще (для понятных состояний в UI). */
   hasKey(): boolean {
     return this.tmdb.hasKey();
   }
 
   /**
-   * Сезон: список серий с локальным дополнением. Если сети нет — берём
-   * то, что уже сохраняли, и не показываем пустой экран.
+   * Сезон: список серий. Картинка серии — `still_path` (не backdrop_path,
+   * которого у эпизодов нет), номер — `episode_number`.
    */
   async season(tvId: number, seasonNumber: number): Promise<{ showTitle: string; episodes: SeasonEpisode[] } | null> {
     const res = await this.tmdb.get<RawMedia>(`/tv/${tvId}/season/${seasonNumber}`, {});
     const data = res.data;
-    if (!data || !Array.isArray((data as unknown as { episodes?: unknown[] }).episodes)) {
+    const rawEpisodes = (data as unknown as { episodes?: RawMedia[] })?.episodes;
+    if (!data || !Array.isArray(rawEpisodes)) {
       return null;
     }
-    const episodes = ((data as unknown as { episodes: RawMedia[] }).episodes ?? []).map((e) => ({
+    const episodes: SeasonEpisode[] = rawEpisodes.map((e, i) => ({
       id: e.id,
+      episode_number: typeof e.episode_number === 'number' ? e.episode_number : i + 1,
       name: e.name ?? '',
-      overview: (e as unknown as { overview?: string }).overview ?? '',
-      still: e.backdrop_path ?? null,
-      air_date: e.release_date ?? (e as unknown as { air_date?: string }).air_date ?? null,
+      overview: e.overview ?? '',
+      still: e.still_path ?? null,
+      air_date: e.air_date ?? e.release_date ?? null,
       runtime: e.runtime ?? null,
       watched: false,
     }));
@@ -338,7 +363,7 @@ export class CatalogService {
     return { showTitle: (data.name ?? '').trim(), episodes };
   }
 
-  /** Персона: биография + фильммография. */
+  /** Персона: биография + фильмография. */
   async person(id: number): Promise<{ person: PersonInfo; credits: PersonCredit[] } | null> {
     const res = await this.tmdb.get<RawMedia & { biography?: string; birthday?: string; deathday?: string; place_of_birth?: string; profile_path?: string }>(
       `/person/${id}`,
@@ -371,10 +396,23 @@ export class CatalogService {
     };
   }
 
+  private adultFlag(): string {
+    return this.settings.value.includeAdult ? 'true' : 'false';
+  }
+
+  /** Скрытые языки из настроек применяются к выдаче на клиенте. */
+  private applyLanguageFilter(items: MediaSnapshot[]): MediaSnapshot[] {
+    const excluded = (this.settings.value.excludeLanguages ?? []).map((l) => l.toLowerCase());
+    if (!excluded.length) {
+      return items;
+    }
+    return items.filter((i) => !excluded.includes((i.original_language ?? '').toLowerCase()));
+  }
+
   /**
    * Shikimori как источник русского названия — только аниме и только при
-   * совпадении года ±1. Заголовок User-Agent из браузера не поставить
-   * (запрещённый заголовок), поэтому полагаемся на открытый CORS.
+   * совпадении года ±1. С таймаутом, как и TMDb: зависший запрос не должен
+   * держать карточку тайтла в загрузке.
    */
   private async shikimoriRuTitle(raw: RawMedia): Promise<string | null> {
     const query = (raw.original_name ?? '').trim();
@@ -383,9 +421,11 @@ export class CatalogService {
     }
     const year = raw.first_air_date ? Number(raw.first_air_date.slice(0, 4)) : null;
 
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
     try {
       const url = `${environment.shikimoriBaseUrl}/animes?search=${encodeURIComponent(query)}&limit=5`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller?.signal });
       if (!res.ok) {
         return null;
       }
@@ -411,6 +451,10 @@ export class CatalogService {
       return null;
     } catch {
       return null;
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
 }
@@ -443,7 +487,9 @@ export function toSnapshot(raw: RawMedia, fallbackKind: MediaKind): MediaSnapsho
     release_date: raw.release_date ?? raw.first_air_date ?? null,
     runtime_minutes: raw.runtime ?? raw.episode_run_time?.[0] ?? null,
     genres: raw.genres?.map((g) => g.name) ?? [],
-    genreIds: raw.genre_ids ?? [],
+    // Детали отдают genres[], ленты — genre_ids[]. Берём то, что есть,
+    // иначе фильтры «Аниме/Мультфильмы» не видят жанры записей с карточки.
+    genreIds: raw.genre_ids ?? raw.genres?.map((g) => g.id) ?? [],
     directors: (raw.credits?.crew ?? []).filter((c) => c.job === 'Director').map((c) => c.name),
     tmdbVoteAverage: typeof raw.vote_average === 'number' ? raw.vote_average : null,
     tmdbVoteCount: typeof raw.vote_count === 'number' ? raw.vote_count : null,
@@ -458,6 +504,7 @@ function fromCached(s: MediaSnapshot): MediaDetails {
     overview: '',
     runtimeMinutes: s.runtime_minutes ?? null,
     seasons: null,
+    seasonList: [],
     directors: s.directors ?? [],
     cast: [],
     where: null,

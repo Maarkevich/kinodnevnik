@@ -6,56 +6,87 @@
 
 <ion-content>
   <div class="kd-container">
-    <div class="kd-search-field">
+    <div class="kd-search-bar">
+      <ion-icon name="search-outline" aria-hidden="true"></ion-icon>
       <input
-        #input
-        class="kd-input"
+        class="kd-search-input"
         type="search"
-        inputmode="search"
-        autocomplete="off"
-        enterkeyhint="search"
         [value]="query"
-        (input)="onInput($any($event.target).value)"
-        placeholder="Фильмы, сериалы, актёры…"
-        aria-label="Поиск по каталогу TMDb"
+        (input)="onInput($event)"
+        placeholder="Фильм, сериал, метка или слово из рецензии"
+        aria-label="Поиск"
       />
-      <ion-button *ngIf="query" fill="clear" size="small" (click)="clear()" aria-label="Очистить">
-        <ion-icon name="close-circle" slot="icon-only"></ion-icon>
-      </ion-button>
+      <button type="button" class="kd-search-clear" *ngIf="query" (click)="clear()" aria-label="Очистить">
+        <ion-icon name="close-circle" aria-hidden="true"></ion-icon>
+      </button>
     </div>
 
-    <div class="kd-recent" *ngIf="!searched && recent.length">
-      <div class="kd-eyebrow">Недавние запросы</div>
-      <div class="kd-chips">
-        <button *ngFor="let r of recent" type="button" class="kd-chip" (click)="useRecent(r)">{{ r }}</button>
-      </div>
+    <div class="kd-recent" *ngIf="!query && recent.length">
+      <button type="button" class="kd-chip" *ngFor="let r of recent" (click)="useRecent(r)">{{ r }}</button>
     </div>
 
-    <div class="kd-key-hint" *ngIf="error === 'Ключ TMDb не задан'">
-      <strong>Нужен ключ TMDb</strong>
-      <p>Поиск по каталогу недоступен без ключа.</p>
+    <div class="kd-key-hint" *ngIf="noKey && query">
+      <strong>Ключ TMDb не задан</strong>
+      <p>Поиск по каталогу недоступен, но свои записи и «Хочу посмотреть» ищутся всегда.</p>
       <ion-button size="small" routerLink="/settings">Добавить ключ</ion-button>
     </div>
 
-    <div class="kd-skeleton-grid" *ngIf="loading">
-      <div class="kd-skeleton" *ngFor="let i of [1,2,3,4,5,6]"></div>
-    </div>
-
-    <ng-container *ngIf="!loading">
-      <div class="kd-grid" *ngIf="items.length > 0">
-        <div *ngFor="let item of items; trackBy: track" class="kd-result">
-          <kd-media-card [snapshot]="item"></kd-media-card>
-          <ion-button size="small" fill="outline" class="kd-result-log" (click)="log(item, $event)">
-            Записать
-          </ion-button>
-        </div>
+    <!-- Свои данные -->
+    <section class="kd-section" *ngIf="localEntries.length">
+      <h2 class="kd-title">В дневнике</h2>
+      <div class="kd-local-list">
+        <article *ngFor="let e of localEntries; trackBy: trackByEntry" class="kd-local-row kd-hoverable" (click)="openEntry(e)">
+          <div class="kd-local-poster kd-poster-interactive">
+            <img *ngIf="e.poster_path" [src]="poster.url(e.poster_path, 'poster')" [alt]="titleOf(e).primary" loading="lazy" kdImgFallback [kdImgLabel]="titleOf(e).primary" />
+            <div *ngIf="!e.poster_path" class="kd-poster-fallback">{{ poster.initial(titleOf(e).primary) }}</div>
+          </div>
+          <div class="kd-local-body">
+            <div class="kd-local-title">{{ titleOf(e).primary }}</div>
+            <div class="kd-local-meta">
+              <span *ngIf="e.rating" class="kd-local-rating">{{ locale.rating(e.rating) }}</span>
+              <span *ngIf="e.watchedAt">{{ locale.dateMedium(e.watchedAt) }}</span>
+            </div>
+          </div>
+        </article>
       </div>
+    </section>
 
-      <kd-empty-state
-        *ngIf="searched && items.length === 0 && !error"
-        [title]="query ? 'Ничего не нашлось' : 'Начните печатать'"
-        [text]="query ? 'Попробуйте другое написание или оригинальное название.' : ''"
-      ></kd-empty-state>
-    </ng-container>
+    <section class="kd-section" *ngIf="localWatchlist.length">
+      <h2 class="kd-title">В «Хочу посмотреть»</h2>
+      <div class="kd-local-list">
+        <article *ngFor="let w of localWatchlist; trackBy: trackByKey" class="kd-local-row kd-hoverable" (click)="openWatchlist(w)">
+          <div class="kd-local-poster kd-poster-interactive">
+            <img *ngIf="w.poster_path" [src]="poster.url(w.poster_path, 'poster')" [alt]="w.title" loading="lazy" kdImgFallback [kdImgLabel]="w.title" />
+            <div *ngIf="!w.poster_path" class="kd-poster-fallback">{{ poster.initial(w.title) }}</div>
+          </div>
+          <div class="kd-local-body">
+            <div class="kd-local-title">{{ w.title }}</div>
+            <div class="kd-local-meta">хочу посмотреть</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Каталог TMDb -->
+    <section class="kd-section" *ngIf="items.length">
+      <h2 class="kd-title">Каталог</h2>
+      <div class="kd-grid">
+        <kd-media-card *ngFor="let item of items; trackBy: trackById" [snapshot]="item"></kd-media-card>
+      </div>
+      <div class="kd-more" *ngIf="!exhausted">
+        <ion-button fill="outline" (click)="more()" [disabled]="loading">Ещё</ion-button>
+      </div>
+    </section>
+
+    <kd-empty-state
+      *ngIf="query && !loading && !items.length && !localEntries.length && !localWatchlist.length && !error"
+      title="Ничего не нашлось"
+      text="Попробуйте другое название или проверьте раскладку клавиатуры."
+    ></kd-empty-state>
+
+    <div class="kd-key-hint" *ngIf="error">
+      <strong>Не удалось загрузить результаты</strong>
+      <p>{{ error }}</p>
+    </div>
   </div>
 </ion-content>

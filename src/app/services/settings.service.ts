@@ -37,6 +37,12 @@ export class SettingsService {
     return this.current;
   }
 
+  /** Перечитать настройки из базы (после отката импорта, например). */
+  async reload(): Promise<AppSettings> {
+    this.loaded = false;
+    return this.load();
+  }
+
   async patch(changes: Partial<AppSettings>): Promise<AppSettings> {
     await this.load();
     this.current = { ...this.current, ...changes };
@@ -107,8 +113,9 @@ function sanitize(raw: unknown): Partial<AppSettings> {
   copy('bio', isString);
   copy('tmdbApiKey', isString);
   copy('hapticsEnabled', isBool);
+  copy('gridColumns', (v) => v === 2 || v === 3);
   copy('excludeLanguages', (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'));
-  copy('episodeWatched', (v) => !!v && typeof v === 'object');
+  copy('episodeWatched', (v) => !!v && typeof v === 'object' && !Array.isArray(v));
 
   return out as Partial<AppSettings>;
 }

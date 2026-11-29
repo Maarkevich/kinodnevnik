@@ -206,6 +206,8 @@ export interface AppSettings {
   /** Ключи TMDb. В бэкап НЕ выгружаются (спецификация, 15.3). */
   tmdbApiKey?: string;
   hapticsEnabled?: boolean;
+  /** Сколько обложек в ряд в подборках и поиске: 2 или 3. */
+  gridColumns: 2 | 3;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -220,6 +222,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bio: '',
   episodeWatched: {},
   hapticsEnabled: true,
+  gridColumns: 3,
 };
 
 export const SETTINGS_KEY = 'settings';

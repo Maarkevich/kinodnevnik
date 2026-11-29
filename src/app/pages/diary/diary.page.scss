@@ -1,63 +1,56 @@
-:host {
-  display: block;
-}
-
 .kd-title-count {
-  margin-left: 8px;
+  margin-left: 6px;
   font-size: var(--kd-fs-card);
 }
 
-.kd-skeleton-row {
-  height: 92px;
-  margin-bottom: 10px;
-}
-
-/* ── Сводка активности ─────────────────────────────────────────── */
-
-.kd-strip {
+.kd-diary-stats {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  padding: 10px 14px;
-  margin-bottom: 20px;
-  border-radius: var(--kd-r-md);
-  background: var(--kd-bg-elevated);
-  border: 1px solid var(--kd-border);
-  font-size: var(--kd-fs-small);
-  color: var(--kd-text-secondary);
+  gap: 20px;
+  padding: 12px 0 4px;
 }
 
-/* ── Активные просмотры ────────────────────────────────────────── */
-
-.kd-section {
-  margin-bottom: var(--kd-gap-section);
+.kd-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.kd-active-row {
+.kd-stat .kd-num {
+  font-size: var(--kd-fs-num);
+}
+
+.kd-stat-label {
+  font-size: var(--kd-fs-micro);
+  color: var(--kd-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Горизонтальные ленты «Смотрю сейчас» и «Хочу посмотреть». */
+.kd-active-row,
+.kd-want-row {
   display: flex;
   gap: 12px;
   overflow-x: auto;
-  scroll-snap-type: x mandatory;
   padding-bottom: 8px;
-  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
 }
 
-.kd-active-card {
-  flex: 0 0 150px;
+.kd-active-card,
+.kd-want-card {
+  flex: 0 0 108px;
+  width: 108px;
   scroll-snap-align: start;
-  padding: 8px;
-  border-radius: var(--kd-r-lg);
-  background: var(--kd-bg-elevated);
-  border: 1px solid var(--kd-border);
   cursor: pointer;
 }
 
-.kd-active-poster {
+.kd-active-poster,
+.kd-want-poster {
   aspect-ratio: 2 / 3;
   border-radius: var(--kd-r-md);
   overflow: hidden;
   background: var(--kd-bg-sunken);
-  margin-bottom: 8px;
+  border: 1px solid var(--kd-border);
 
   img {
     width: 100%;
@@ -67,7 +60,9 @@
   }
 }
 
-.kd-active-title {
+.kd-active-title,
+.kd-want-title {
+  margin: 6px 0;
   font-size: var(--kd-fs-small);
   font-weight: 700;
   line-height: 1.3;
@@ -78,27 +73,17 @@
   min-height: 2.6em;
 }
 
-.kd-active-status {
-  margin: 4px 0 8px;
-  font-size: var(--kd-fs-micro);
-  font-weight: 700;
-  color: var(--kd-accent);
+.kd-want-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.kd-active-body ion-button {
-  --padding-start: 10px;
-  --padding-end: 10px;
-  margin: 2px 4px 2px 0;
-  font-size: var(--kd-fs-micro);
-}
-
-/* ── Фильтры ───────────────────────────────────────────────────── */
-
-.kd-controls {
+.kd-diary-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: 10px;
+  margin: 12px 0;
   flex-wrap: wrap;
 }
 
@@ -106,15 +91,13 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  flex: 1;
-  min-width: 0;
-  padding-bottom: 4px;
-  -webkit-overflow-scrolling: touch;
+  flex: 1 1 auto;
+  padding-bottom: 2px;
 }
 
 .kd-chip {
   flex: 0 0 auto;
-  min-height: 44px;
+  min-height: 34px;
   padding: 0 14px;
   border-radius: var(--kd-r-full);
   border: 1px solid var(--kd-border);
@@ -122,9 +105,9 @@
   color: var(--kd-text-secondary);
   font-family: var(--kd-font-sans);
   font-size: var(--kd-fs-small);
-  font-weight: 600;
-  white-space: nowrap;
+  font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 
   &.is-active {
     background: var(--kd-accent-dim);
@@ -133,61 +116,50 @@
   }
 }
 
-.kd-select--compact {
+.kd-sort {
   flex: 0 0 auto;
-  width: auto;
-  min-width: 150px;
 }
 
-/* ── Лента ─────────────────────────────────────────────────────── */
-
 .kd-month {
-  margin-bottom: var(--kd-gap-section);
+  margin-top: 18px;
 }
 
 .kd-month-title {
-  margin: 0 0 10px;
   font-size: var(--kd-fs-title);
   font-weight: 800;
-  color: var(--kd-text);
+  margin: 0 0 8px;
 }
 
 .kd-day {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 /*
- * Без text-transform: uppercase. Подпись — «5 нояб.», а капс превращает
- * её в «5 НОЯБ»: точка теряется, сокращение выглядит обрезанным.
+ * Без text-transform: uppercase. Подпись — «5 нояб.», а капс превращает её в
+ * «5 НОЯБ.»: точка сокращения на фоне заглавных выглядит как обрезанное слово.
+ * (спецификация, 21.6)
  */
 .kd-day-label {
-  margin-bottom: 6px;
-  padding-left: 2px;
   font-size: var(--kd-fs-small);
   font-weight: 700;
-  letter-spacing: 0;
-  text-transform: none;
   color: var(--kd-text-muted);
+  letter-spacing: 0;
+  margin-bottom: 6px;
 }
 
-.kd-row {
+.kd-entry {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px;
-  margin-bottom: 8px;
+  padding: 8px;
   border-radius: var(--kd-r-md);
   background: var(--kd-bg-elevated);
   border: 1px solid var(--kd-border);
+  margin-bottom: 8px;
   cursor: pointer;
-
-  /* Просмотренное гаснет — так активное читается сразу (настройка из донора). */
-  &.is-faded {
-    opacity: 0.62;
-  }
 }
 
-.kd-row-poster {
+.kd-entry-poster {
   flex: 0 0 48px;
   width: 48px;
   aspect-ratio: 2 / 3;
@@ -203,62 +175,51 @@
   }
 }
 
-.kd-row-body {
-  flex: 1;
+.kd-entry-body {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.kd-row-title {
-  font-size: var(--kd-fs-card);
+.kd-entry-title {
+  font-size: var(--kd-fs-body);
   font-weight: 700;
-  line-height: var(--kd-lh-card);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.kd-row-original {
-  margin-top: 1px;
-  font-size: var(--kd-fs-small);
+.kd-entry-original {
+  font-size: var(--kd-fs-micro);
   color: var(--kd-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.kd-row-meta {
+.kd-entry-meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 5px;
+  margin-top: 3px;
+  flex-wrap: wrap;
 }
 
-.kd-row-rating {
-  font-size: var(--kd-fs-small);
-  font-weight: 800;
+.kd-entry-rating {
   color: var(--kd-star);
+  font-size: var(--kd-fs-small);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.kd-badge {
-  padding: 2px 7px;
-  border-radius: var(--kd-r-sm);
-  background: var(--kd-bg-sunken);
-  color: var(--kd-text-secondary);
+.kd-entry-chip {
   font-size: var(--kd-fs-micro);
   font-weight: 700;
-
-  &--warn {
-    color: var(--kd-warning);
-  }
+  color: var(--kd-text-secondary);
+  background: var(--kd-bg-sunken);
+  border-radius: var(--kd-r-sm);
+  padding: 1px 6px;
 }
 
-.kd-row-actions {
+.kd-entry-actions {
   flex: 0 0 auto;
-  opacity: 0.55;
-}
-
-.kd-row:hover .kd-row-actions {
-  opacity: 1;
 }

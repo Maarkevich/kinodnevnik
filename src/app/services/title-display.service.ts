@@ -3,6 +3,7 @@ import { MediaKind, TitleOverride } from '../models/storage.models';
 import { mediaKey } from '../utils/keys';
 import { DbService } from './db.service';
 import { SettingsService } from './settings.service';
+import { normalizeTitle } from './title-match';
 
 export interface ResolvedTitle {
   /** Основной заголовок — русское название или оригинал. */
@@ -67,10 +68,13 @@ export class TitleDisplayService {
     if (this.mode === 'never') {
       secondary = null;
     } else if (this.mode === 'always') {
+      // «Всегда»: оригинал виден, пока не совпадает с основным дословно
+      // (регистр/пробелы не в счёт).
       secondary = original && !sameText(original, primary) ? original : null;
     } else {
-      // mismatch: показываем оригинал, только когда он реально отличается
-      secondary = original && !sameText(original, primary) ? original : null;
+      // mismatch: прячем оригинал, если он совпадает с основным даже после
+      // нормализации (ё→е, пунктуация) — «Ёлки» и «Елки» это один тайтл.
+      secondary = original && normalizeTitle(original) !== normalizeTitle(primary) ? original : null;
     }
 
     return { primary, secondary, overridden: !!manual };

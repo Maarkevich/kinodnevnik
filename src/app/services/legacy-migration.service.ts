@@ -442,6 +442,10 @@ function migrateSettings(raw: Json | null, now: string, skipped: string[]): AppS
       ? (s['excludeLanguages'] as unknown[]).filter((x): x is string => typeof x === 'string')
       : [],
     originalTitleMode: 'mismatch',
+    // Новое поле модели (настройка ширины сетки постеров). Донор его не знал,
+    // поэтому при переносе берём значение по умолчанию, а не оставляем undefined:
+    // тип требует 2 | 3, и отсутствие ломает сборку.
+    gridColumns: DEFAULT_SETTINGS.gridColumns,
     displayName: str(s['displayName']) && str(s['displayName']) !== 'Movie Fan' ? str(s['displayName']) : '',
     bio: '',
     episodeWatched:

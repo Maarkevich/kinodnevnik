@@ -30,6 +30,8 @@ export class SwUpdateService implements OnDestroy {
   private registration: ServiceWorkerRegistration | null = null;
   private waiting: ServiceWorker | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** true только после явного «Обновить»: молча перезагружать нельзя. */
+  private applying = false;
 
   private readonly onVisible = () => {
     if (document.visibilityState === 'visible') {
@@ -40,7 +42,13 @@ export class SwUpdateService implements OnDestroy {
   private readonly onFocus = () => void this.check();
 
   private readonly onControllerChange = () => {
-    // Перехват контроллера означает, что новая версия уже активна.
+    // Перезагружаемся ТОЛЬКО если пользователь нажал «Обновить». Иначе
+    // controllerchange (в т.ч. при первой установке) молча выбросил бы
+    // пользователя из незаполненной формы (спецификация, 11.5.3 п.4–5).
+    if (!this.applying) {
+      return;
+    }
+    this.applying = false;
     this.restoreRoute();
     if (typeof window !== 'undefined') {
       window.location.reload();
@@ -127,8 +135,10 @@ export class SwUpdateService implements OnDestroy {
 
     const worker = this.waiting ?? this.registration?.waiting;
     if (worker) {
+      this.applying = true;
       worker.postMessage({ type: 'SKIP_WAITING' });
     } else if (typeof window !== 'undefined') {
+      // Ждущего воркера нет — просто перезагружаемся по явной команде.
       window.location.reload();
     }
   }

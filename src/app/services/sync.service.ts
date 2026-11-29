@@ -59,6 +59,8 @@ export interface ImportReport {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Потолок размера копии (сжатой и развёрнутой) — 64 МБ. */
+const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
 
 /**
  * Слияние бэкапов (спецификация, раздел 9).
@@ -124,9 +126,17 @@ export class SyncService {
   }
 
   async readBackupFile(file: File): Promise<BackupBundle> {
+    // Защита от zip-bomb и просто огромных файлов: разумный потолок.
+    if (file.size > MAX_BACKUP_BYTES) {
+      throw new Error('Файл слишком большой для резервной копии «Кинодневника».');
+    }
     const buf = new Uint8Array(await file.arrayBuffer());
     const isGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
-    const text = isGzip ? strFromU8(gunzipSync(buf)) : new TextDecoder().decode(buf);
+    const decoded = isGzip ? gunzipSync(buf) : buf;
+    if (decoded.byteLength > MAX_BACKUP_BYTES) {
+      throw new Error('Развёрнутая копия слишком большая — файл отклонён.');
+    }
+    const text = isGzip ? strFromU8(decoded) : new TextDecoder().decode(buf);
 
     let parsed: unknown;
     try {
@@ -147,7 +157,7 @@ export class SyncService {
       app: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       exportedAt: b.exportedAt ?? new Date().toISOString(),
-      entries: asArray<WatchedEntry>(b.entries, isEntry),
+      entries: asArray<WatchedEntry>(b.entries, isEntry).map(sanitizeEntry),
       watchlist: asArray<WatchlistItem>(b.watchlist, (x) => typeof x.key === 'string'),
       favorites: asArray<FavoriteItem>(b.favorites, (x) => typeof x.key === 'string'),
       lists: asArray<CustomList>(b.lists, (x) => typeof x.id === 'string'),
@@ -367,14 +377,25 @@ export class SyncService {
         }
 
         // Настройки: возвращаем снимок, но ключ API остаётся текущим.
+        // Снимок сделан из redact()-копии (без ключей), поэтому секреты
+        // добираем из ТЕКУЩЕГО app-объекта, иначе откат стирал бы ключ.
         const current = (await this.db.all<{ k: string; v: unknown }>(tx, 'settings')) ?? [];
+        const currentApp = current.find((s) => s.k === 'app')?.v as Record<string, unknown> | undefined;
         const preserved = current.filter((s) => s.k !== 'app');
         await this.db.clear(tx, 'settings');
         for (const s of preserved) {
           await this.db.put(tx, 'settings', s);
         }
-        if (bundle.settings) {
-          await this.db.put(tx, 'settings', { k: 'app', v: bundle.settings });
+        const restoredSettings: Record<string, unknown> = { ...(bundle.settings ?? {}) };
+        if (currentApp) {
+          for (const secret of SECRET_SETTING_KEYS) {
+            if (currentApp[secret] !== undefined) {
+              restoredSettings[secret] = currentApp[secret];
+            }
+          }
+        }
+        if (bundle.settings || currentApp) {
+          await this.db.put(tx, 'settings', { k: 'app', v: restoredSettings });
         }
       },
     );
@@ -511,7 +532,9 @@ function mergeEntry(local: WatchedEntry, incoming: WatchedEntry, conflicts: Conf
     entryId: local.entryId,
     dedupKey: local.dedupKey,
     createdAt: earlierIso(local.createdAt, incoming.createdAt),
-    updatedAt: new Date().toISOString(),
+    // Максимум из двух версий, а не «сейчас»: иначе повторный импорт того же
+    // файла каждый раз считался бы обновлением и плодил конфликты (9.1).
+    updatedAt: laterIso(local.updatedAt, incoming.updatedAt),
     tags: union(local.tags ?? [], incoming.tags ?? []),
     rewatch: Boolean(local.rewatch || incoming.rewatch || winner.rewatch),
     userEdited: Boolean(local.userEdited || incoming.userEdited),
@@ -547,6 +570,32 @@ function asArray<T>(raw: unknown, guard: (x: T) => boolean): T[] {
 
 const isEntry = (x: WatchedEntry): boolean => typeof x.id === 'number' && (x.media_type === 'movie' || x.media_type === 'tv');
 
+/**
+ * Приведение полей записи к ожидаемым типам. Бэкап — недоверенный ввод:
+ * строка вместо массива тегов сломала бы union(...) при слиянии, поэтому
+ * каждое поле нормализуется, а не принимается на веру.
+ */
+function sanitizeEntry(e: WatchedEntry): WatchedEntry {
+  const tags = Array.isArray(e.tags) ? e.tags.filter((t): t is string => typeof t === 'string') : [];
+  const rating = typeof e.rating === 'number' && Number.isFinite(e.rating) ? e.rating : null;
+  const status: WatchedEntry['status'] =
+    e.status === 'watching' || e.status === 'rewatching' || e.status === 'dropped' ? e.status : null;
+  return {
+    ...e,
+    tags,
+    rating,
+    status,
+    review: typeof e.review === 'string' ? e.review : '',
+    title: typeof e.title === 'string' ? e.title : '',
+    titleOriginal: typeof e.titleOriginal === 'string' ? e.titleOriginal : '',
+    rewatch: e.rewatch === true,
+    liked: e.liked === true,
+    userEdited: e.userEdited === true,
+    dateUnknown: e.dateUnknown === true,
+    schema: 2,
+  };
+}
+
 function ts(iso: string | null | undefined): number {
   const v = Date.parse(iso ?? '');
   return Number.isFinite(v) ? v : 0;
@@ -554,6 +603,10 @@ function ts(iso: string | null | undefined): number {
 
 function earlierIso(a: string, b: string): string {
   return ts(a) && ts(b) ? (ts(a) <= ts(b) ? a : b) : a || b;
+}
+
+function laterIso(a: string, b: string): string {
+  return ts(a) >= ts(b) ? (a || b) : (b || a);
 }
 
 function union<T>(a: T[], b: T[]): T[] {

@@ -57,6 +57,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.network.online$.pipe(takeUntil(this.destroy$)).subscribe((v) => (this.online = v));
     this.installer.state$.pipe(takeUntil(this.destroy$)).subscribe((s) => (this.install = s));
     this.updates.updateAvailable$.pipe(takeUntil(this.destroy$)).subscribe((v) => (this.updateAvailable = v));
+    this.settings.settings$.pipe(takeUntil(this.destroy$)).subscribe((s) => this.applyGrid(s.gridColumns));
 
     await this.updates.init();
 
@@ -144,6 +145,11 @@ export class AppComponent implements OnInit, OnDestroy {
         // таббар на них мешает и дублирует back-навигацию.
         this.showTabs = !!tab && url === TAB_ROUTES[tab];
       });
+  }
+
+  /** Сколько обложек в ряд: CSS-переменная для сеток подборок и поиска. */
+  private applyGrid(columns: 2 | 3): void {
+    document.documentElement.style.setProperty('--kd-grid-cols', String(columns === 2 ? 2 : 3));
   }
 
   /**

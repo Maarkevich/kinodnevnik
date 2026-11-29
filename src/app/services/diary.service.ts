@@ -78,18 +78,28 @@ export class DiaryService {
 
     const entryId = existing?.entryId ?? newUuid();
 
-    // Номер пересмотра в рамках одного дня: сколько записей того же тайтла
-    // с той же датой уже есть (без учёта удаляемой, если правим существующую).
+    // Номер пересмотра в рамках одного дня. Берём НАИМЕНЬШИЙ свободный seq,
+    // а не количество записей: после удаления среднего пересмотра счётчик
+    // совпал бы с уже занятым ключом и сломал адресацию надгробий (8.4).
     let seq = 0;
     if (watchedAt && !dateUnknown) {
-      seq = all
-        .filter(
-          (e) =>
-            e.entryId !== entryId &&
-            e.media_type === input.media_type &&
-            e.id === input.id &&
-            normalizeDate(e.watchedAt) === watchedAt,
-        ).length;
+      const used = new Set<number>();
+      for (const e of all) {
+        if (
+          e.entryId !== entryId &&
+          e.media_type === input.media_type &&
+          e.id === input.id &&
+          normalizeDate(e.watchedAt) === watchedAt
+        ) {
+          const m = /:(\d+)$/.exec(e.dedupKey || '');
+          if (m) {
+            used.add(Number(m[1]));
+          }
+        }
+      }
+      while (used.has(seq)) {
+        seq++;
+      }
     }
 
     const draft: WatchedEntry = {

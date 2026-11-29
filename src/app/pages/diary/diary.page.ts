@@ -1,18 +1,20 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Router } from '@angular/router';
 import { ModalController, ToastController } from '@ionic/angular';
 import { Subject, takeUntil } from 'rxjs';
-import { WatchedEntry } from '../../models/storage.models';
-import { DiaryFilter, DiarySort, DiaryStats, DiaryService } from '../../services/diary.service';
+import { DIARY_FILTER_LABELS } from '../../data/collections.config';
+import { MediaSnapshot, WatchedEntry, WatchlistItem } from '../../models/storage.models';
+import { DiaryService, DiaryFilter, DiarySort } from '../../services/diary.service';
 import { PosterService } from '../../services/poster.service';
 import { RuLocaleService } from '../../services/ru-locale.service';
-import { SettingsService } from '../../services/settings.service';
+import { TitleDisplayService } from '../../services/title-display.service';
+import { WatchlistService } from '../../services/watchlist.service';
 import { QuickLogComponent, QuickLogDraft } from '../../shared/quick-log/quick-log.component';
-import { normalizeDate } from '../../utils/keys';
 
 interface DayGroup {
   key: string;
   label: string;
-  items: WatchedEntry[];
+  entries: WatchedEntry[];
 }
 
 interface MonthGroup {
@@ -21,6 +23,10 @@ interface MonthGroup {
   days: DayGroup[];
 }
 
+/**
+ * Дневник — главный экран. Собирается из локальных данных и потому не бывает
+ * пустым при офлайне или 500 от API (спецификация, 6.2).
+ */
 @Component({
   selector: 'app-diary',
   templateUrl: './diary.page.html',
@@ -29,26 +35,16 @@ interface MonthGroup {
 })
 export class DiaryPage implements OnInit, OnDestroy {
   loading = true;
+  entries: WatchedEntry[] = [];
+  active: WatchedEntry[] = [];
+  watchlist: WatchlistItem[] = [];
+  months: MonthGroup[] = [];
+
   filter: DiaryFilter = 'all';
   sort: DiarySort = 'date_desc';
 
-  stats: DiaryStats = { total: 0, today: 0, week: 0, streak: 0 };
-  active: WatchedEntry[] = [];
-  rows: WatchedEntry[] = [];
-  groups: MonthGroup[] = [];
-
-  /** Постер не загрузился (нет сети или картинку убрали) → показываем заглушку. */
-  readonly broken: Record<string, boolean> = {};
-
-  readonly filters: { id: DiaryFilter; label: string }[] = [
-    { id: 'all', label: 'Все' },
-    { id: 'movie', label: 'Фильмы' },
-    { id: 'tv', label: 'Сериалы' },
-    { id: 'animation', label: 'Мультфильмы' },
-    { id: 'anime', label: 'Аниме' },
-    { id: 'kdrama', label: 'Дорамы' },
-  ];
-
+  readonly filterLabels = DIARY_FILTER_LABELS;
+  readonly filters: DiaryFilter[] = ['all', 'movie', 'tv', 'animation', 'anime', 'kdrama'];
   readonly sorts: { id: DiarySort; label: string }[] = [
     { id: 'date_desc', label: 'Сначала новые' },
     { id: 'date_asc', label: 'Сначала старые' },
@@ -56,21 +52,33 @@ export class DiaryPage implements OnInit, OnDestroy {
     { id: 'title_asc', label: 'По алфавиту' },
   ];
 
+  stats = { total: 0, today: 0, week: 0, streak: 0 };
+
   private readonly destroy$ = new Subject<void>();
 
   constructor(
     private readonly diary: DiaryService,
-    private readonly settings: SettingsService,
+    private readonly watchlistService: WatchlistService,
+    private readonly router: Router,
     private readonly modal: ModalController,
     private readonly toast: ToastController,
-    public readonly locale: RuLocaleService,
     public readonly poster: PosterService,
+    public readonly locale: RuLocaleService,
+    private readonly titles: TitleDisplayService,
   ) {}
 
   async ngOnInit(): Promise<void> {
-    this.diary.entries$.pipe(takeUntil(this.destroy$)).subscribe((entries) => this.rebuild(entries));
+    await this.titles.load();
+
+    this.diary.entries$.pipe(takeUntil(this.destroy$)).subscribe((list) => {
+      this.entries = list;
+      this.rebuild();
+      this.loading = false;
+    });
+    this.watchlistService.items$.pipe(takeUntil(this.destroy$)).subscribe((list) => (this.watchlist = list));
+
     await this.diary.load();
-    this.loading = false;
+    await this.watchlistService.load();
   }
 
   ngOnDestroy(): void {
@@ -78,156 +86,191 @@ export class DiaryPage implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  get fadeWatched(): boolean {
-    return this.settings.value.fadeWatched;
-  }
-
-  get hasActivity(): boolean {
-    return this.stats.today > 0 || this.stats.week > 0 || this.stats.streak > 0;
-  }
-
   setFilter(f: DiaryFilter): void {
     this.filter = f;
-    this.rebuild(this.diary.snapshot);
+    this.rebuild();
   }
 
-  setSort(s: DiarySort): void {
-    this.sort = s;
-    this.rebuild(this.diary.snapshot);
+  setSort(event: Event): void {
+    this.sort = (event.target as HTMLSelectElement).value as DiarySort;
+    this.rebuild();
   }
 
-  /** Новая запись — лист открытый, без существующей. */
-  async create(): Promise<void> {
-    const m = await this.modal.create({
-      component: QuickLogComponent,
-      componentProps: { data: { id: 0, kind: 'movie', title: '' } satisfies QuickLogDraft },
-      cssClass: 'kd-sheet-glass',
+  private rebuild(): void {
+    const visible = this.diary.filterAndSort(this.entries, this.filter, this.sort);
+    this.active = this.diary.active(this.entries);
+    this.stats = this.diary.stats(this.entries);
+    this.months = this.group(visible);
+  }
+
+  /** Группировка по месяцам, внутри — по дням (спецификация, 6.2). */
+  private group(list: WatchedEntry[]): MonthGroup[] {
+    const months = new Map<string, MonthGroup>();
+    for (const e of list) {
+      const iso = e.watchedAt && !e.dateUnknown ? e.watchedAt : (e.createdAt || '').slice(0, 10);
+      const d = iso ? new Date(iso) : new Date();
+      const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      let month = months.get(mKey);
+      if (!month) {
+        month = { key: mKey, label: this.locale.monthYear(d), days: [] };
+        months.set(mKey, month);
+      }
+      const dKey = e.dateUnknown ? `${mKey}-na` : iso;
+      let day = month.days.find((x) => x.key === dKey);
+      if (!day) {
+        day = { key: dKey, label: e.dateUnknown ? 'без даты' : this.locale.dayShort(d), entries: [] };
+        month.days.push(day);
+      }
+      day.entries.push(e);
+    }
+    return [...months.values()];
+  }
+
+  titleOf(e: WatchedEntry) {
+    return this.titles.resolve({
+      kind: e.media_type,
+      id: e.id,
+      titleRu: e.titleRu,
+      titleOriginal: e.titleOriginal,
+      titleLocalized: e.title,
     });
+  }
+
+  /** «+» в шапке: быстрый выбор тайтла через поиск, а не пустая запись. */
+  create(): void {
+    void this.router.navigate(['/search'], { queryParams: { log: '1' } });
+  }
+
+  openEntry(e: WatchedEntry): void {
+    void this.router.navigate(['/', e.media_type, e.id]);
+  }
+
+  /** Правка конкретной записи: entryId передаётся явно (иначе правилась последняя). */
+  async edit(e: WatchedEntry): Promise<void> {
+    const draft: QuickLogDraft = {
+      entryId: e.entryId,
+      id: e.id,
+      kind: e.media_type,
+      title: e.title,
+      titleOriginal: e.titleOriginal,
+      titleRu: e.titleRu,
+      poster: e.poster_path,
+      snapshot: e.snapshot,
+    };
+    const m = await this.modal.create({ component: QuickLogComponent, componentProps: { data: draft }, cssClass: 'kd-sheet-glass' });
     await m.present();
     await m.onWillDismiss();
   }
 
-  async open(entry: WatchedEntry): Promise<void> {
-    await this.edit(entry);
+  async complete(e: WatchedEntry): Promise<void> {
+    await this.diary.complete(e.entryId);
+    await this.notify('Просмотр завершён');
   }
 
-  trackById(_i: number, e: WatchedEntry): string {
-    return e.entryId;
-  }
-
-  trackByMonth(_i: number, g: MonthGroup): string {
-    return g.key;
-  }
-
-  trackByDay(_i: number, d: DayGroup): string {
-    return d.key;
-  }
-
-  async complete(entry: WatchedEntry, event: Event): Promise<void> {
-    event.stopPropagation();
-    await this.diary.complete(entry.entryId);
-    await this.say('Просмотр завершён');
-  }
-
-  async remove(entry: WatchedEntry, event: Event): Promise<void> {
-    event.stopPropagation();
-    const removed = await this.diary.remove(entry.entryId);
+  async remove(e: WatchedEntry): Promise<void> {
+    const removed = await this.diary.remove(e.entryId);
     if (!removed) {
       return;
     }
     const t = await this.toast.create({
-      message: `Удалено: ${removed.title}`,
-      duration: 5000,
+      message: 'Запись удалена',
+      duration: 4000,
       position: 'bottom',
       cssClass: 'kd-toast-glass',
       buttons: [
         {
-          text: 'Отменить',
-          role: 'cancel',
-          handler: () => void this.diary.restore(removed),
+          text: 'Вернуть',
+          handler: () => {
+            void this.diary.restore(removed);
+          },
         },
       ],
     });
     await t.present();
   }
 
-  title(entry: WatchedEntry) {
-    return { primary: entry.title, secondary: this.showOriginal(entry) ? entry.titleOriginal : null };
+  // ── «Хочу посмотреть» ───────────────────────────────────────────────────
+
+  openWatchlist(w: WatchlistItem): void {
+    void this.router.navigate(['/', w.media_type, w.id]);
   }
 
-  dayLabel(entry: WatchedEntry): string {
-    return entry.dateUnknown || !entry.watchedAt ? 'без даты' : this.locale.dayShort(this.dateOf(entry));
-  }
-
-  private showOriginal(entry: WatchedEntry): boolean {
-    const mode = this.settings.value.originalTitleMode;
-    if (mode === 'never') {
-      return false;
-    }
-    return !!entry.titleOriginal && entry.titleOriginal.toLowerCase() !== entry.title.toLowerCase();
-  }
-
-  private async edit(entry: WatchedEntry): Promise<void> {
+  /** Записать просмотр из «Хочу посмотреть» — это НОВАЯ запись, не правка. */
+  async logWatchlist(w: WatchlistItem, event: Event): Promise<void> {
+    event.stopPropagation();
     const draft: QuickLogDraft = {
-      id: entry.id,
-      kind: entry.media_type,
-      title: entry.title,
-      titleOriginal: entry.titleOriginal,
-      titleRu: entry.titleRu,
-      poster: entry.poster_path,
-      snapshot: entry.snapshot,
+      id: w.id,
+      kind: w.media_type,
+      title: w.title,
+      titleOriginal: w.titleOriginal,
+      titleRu: w.titleRu ?? null,
+      poster: w.poster_path,
+      snapshot: w.snapshot ?? this.snapshotFromItem(w),
     };
-    const m = await this.modal.create({
-      component: QuickLogComponent,
-      componentProps: { data: draft },
-      cssClass: 'kd-sheet-glass',
-    });
+    const m = await this.modal.create({ component: QuickLogComponent, componentProps: { data: draft }, cssClass: 'kd-sheet-glass' });
     await m.present();
     await m.onWillDismiss();
   }
 
-  private rebuild(entries: WatchedEntry[]): void {
-    this.stats = this.diary.stats(entries);
-    this.active = this.diary.active(entries);
-    const completed = this.diary.completed(entries);
-    this.rows = this.diary.filterAndSort(completed, this.filter, this.sort);
-    this.groups = this.group(this.rows);
-
-    // Прогрев кэша постеров видимой ленты — до того, как пользователь
-    // уйдёт в офлайн.
-    this.poster.warm(this.rows.slice(0, 40).map((e) => ({ path: e.poster_path, kind: 'poster' as const })));
-  }
-
-  private group(rows: WatchedEntry[]): MonthGroup[] {
-    const months = new Map<string, MonthGroup>();
-
-    for (const e of rows) {
-      const d = this.dateOf(e);
-      const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const month = months.get(mKey) ?? { key: mKey, label: this.locale.monthYear(d), days: [] };
-      const dKey = e.dateUnknown ? `${mKey}-na` : normalizeDate(e.watchedAt) ?? mKey;
-      const day = month.days.find((x) => x.key === dKey) ?? { key: dKey, label: this.dayLabel(e), items: [] };
-      day.items.push(e);
-      if (!month.days.includes(day)) {
-        month.days.push(day);
-      }
-      months.set(mKey, month);
+  async removeWatchlist(w: WatchlistItem, event: Event): Promise<void> {
+    event.stopPropagation();
+    const removed = await this.watchlistService.remove(w.key);
+    if (!removed) {
+      return;
     }
-
-    return [...months.values()];
+    const t = await this.toast.create({
+      message: 'Убрано из «Хочу посмотреть»',
+      duration: 4000,
+      position: 'bottom',
+      cssClass: 'kd-toast-glass',
+      buttons: [
+        {
+          text: 'Вернуть',
+          handler: () => {
+            if (removed.snapshot) {
+              void this.watchlistService.add(removed.snapshot);
+            }
+          },
+        },
+      ],
+    });
+    await t.present();
   }
 
-  private dateOf(entry: WatchedEntry): Date {
-    const d = normalizeDate(entry.watchedAt) ?? normalizeDate(entry.createdAt);
-    if (!d) {
-      return new Date(entry.createdAt);
-    }
-    const [y, m, day] = d.split('-').map(Number);
-    return new Date(y, m - 1, day);
+  trackByEntry(_i: number, e: WatchedEntry): string {
+    return e.entryId;
   }
 
-  private async say(message: string): Promise<void> {
-    const t = await this.toast.create({ message, duration: 2000, position: 'bottom', cssClass: 'kd-toast-glass' });
+  trackByKey(_i: number, x: { key: string }): string {
+    return x.key;
+  }
+
+  trackByWatchlist(_i: number, w: WatchlistItem): string {
+    return w.key;
+  }
+
+  private snapshotFromItem(w: WatchlistItem): MediaSnapshot {
+    return {
+      id: w.id,
+      media_type: w.media_type,
+      title: w.title,
+      titleOriginal: w.titleOriginal ?? w.title,
+      titleRu: w.titleRu ?? null,
+      poster: w.poster_path,
+      backdrop: null,
+      release_date: null,
+      genres: [],
+      genreIds: [],
+      directors: [],
+      tmdbVoteAverage: null,
+      tmdbVoteCount: null,
+      original_language: null,
+      production_countries: [],
+    };
+  }
+
+  private async notify(message: string): Promise<void> {
+    const t = await this.toast.create({ message, duration: 2200, position: 'bottom', cssClass: 'kd-toast-glass' });
     await t.present();
   }
 }

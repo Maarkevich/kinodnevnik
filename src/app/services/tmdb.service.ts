@@ -96,6 +96,24 @@ export class TmdbService {
     }
   }
 
+  /**
+   * Проверка уже сохранённого ключа — через тот же транспорт, которым
+   * приложение ходит в TMDb после. Возвращает просто «работает/нет».
+   *
+   * Существенно, что проверка идёт не отдельным «чистым» запросом с
+   * переданным значением, а через рабочий путь: если способ авторизации
+   * изменится (v3 → v4), проверка деградирует вместе с приложением,
+   * а не начнёт врать, что всё хорошо.
+   */
+  async verifyKey(): Promise<boolean> {
+    const key = this.settings.value.tmdbApiKey?.trim() ?? '';
+    if (!key) {
+      return false;
+    }
+    const { ok } = await this.validateKey(key);
+    return ok;
+  }
+
   /** Проверка ключа реальным запросом (спецификация, 15.1). */
   async validateKey(candidate: string): Promise<{ ok: boolean; status: number | 'network'; message: string }> {
     const trimmed = candidate.trim();

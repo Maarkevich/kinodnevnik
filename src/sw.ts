@@ -52,7 +52,8 @@ self.addEventListener('install', (event) => {
         }
       }
       console.info(`[sw] прекеш: ${ok}/${PRECACHE.length}`);
-      await self.skipWaiting();
+      // НЕ skipWaiting здесь: новая версия ждёт кнопки «Обновить» (11.5.3).
+      // Молча перехватывать страницу нельзя — можно выбросить незаполненную форму.
     })(),
   );
 });
@@ -91,7 +92,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.hostname === 'image.tmdb.org') {
-    event.respondWith(imageSWR(req));
+    event.respondWith(imageSWR(req, event));
     return;
   }
 
@@ -172,13 +173,24 @@ async function apiFirst(req: Request): Promise<Response> {
   }
 }
 
-async function imageSWR(req: Request): Promise<Response> {
+/**
+ * Картинки: stale-while-revalidate. Ответ берём в CORS-режиме (image.tmdb.org
+ * отдаёт Access-Control-Allow-Origin: *), чтобы кэш хранил НЕ opaque-ответы:
+ * opaque Chrome учитывает в квоте с паддингом ~7 МБ на запись, и лимит 600
+ * картинок упирался бы в квоту задолго до самого лимита.
+ */
+async function imageSWR(req: Request, event: FetchEvent): Promise<Response> {
   const cache = await caches.open(IMAGES);
   const hit = await cache.match(req);
 
   const refresh = (async () => {
     try {
-      const res = await fetch(req);
+      let res: Response;
+      try {
+        res = await fetch(new Request(req.url, { mode: 'cors', credentials: 'omit' }));
+      } catch {
+        res = await fetch(req);
+      }
       if (res.ok || res.type === 'opaque') {
         if (await hasRoom()) {
           await cache.put(req, res.clone());
@@ -192,10 +204,18 @@ async function imageSWR(req: Request): Promise<Response> {
   })();
 
   if (hit) {
-    // refresh уже запущен строкой выше (`})();`) — здесь только отбрасываем
-    // промис. Вызов `refresh()` дал бы TypeError на КАЖДОМ попадании в кэш,
-    // то есть картинки ломались бы именно в офлайне.
-    void refresh;
+    // Освежаем порядок вставки (LRU) и обновляем картинку в фоне — всё в
+    // waitUntil, чтобы не блокировать отдачу из кэша.
+    event.waitUntil(
+      (async () => {
+        try {
+          await cache.put(req, hit.clone());
+        } catch {
+          /* квота — не причина ронять показ */
+        }
+        await refresh;
+      })(),
+    );
     return hit;
   }
 
@@ -220,8 +240,8 @@ async function hasRoom(): Promise<boolean> {
 }
 
 /**
- * LRU. cache.keys() отдаёт записи в порядке вставки, поэтому удаление
- * первых элементов и есть вытеснение самых старых.
+ * LRU: при попадании запись переставляется в конец (cache.put), поэтому
+ * cache.keys() в порядке вставки отдаёт сперва давно не использованные.
  */
 async function trim(cache: Cache): Promise<void> {
   const keys = await cache.keys();

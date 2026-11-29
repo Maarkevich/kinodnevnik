@@ -78,3 +78,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Кнопка «+» в правом верхнем углу обложки. Плотная подложка — поверх
+   светлого постера полупрозрачный значок не читается. */
+.kd-media-card-add {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--kd-r-full);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 19, 21, 0.86);
+  color: var(--kd-text);
+  cursor: pointer;
+  padding: 0;
+
+  ion-icon {
+    font-size: 18px;
+  }
+
+  &.is-active {
+    background: var(--kd-accent);
+    border-color: var(--kd-accent);
+    color: var(--kd-on-accent);
+  }
+}

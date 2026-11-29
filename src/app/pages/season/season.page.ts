@@ -6,6 +6,7 @@ import { episodeKey } from '../../utils/keys';
 
 interface Episode {
   id: number;
+  episode_number: number;
   name: string;
   overview: string;
   still: string | null;
@@ -16,7 +17,7 @@ interface Episode {
 
 /**
  * Сезоны и серии. Отметка серии хранится в настройках по ключу
- * `tvId-season-episode` — тот же формат, что у донора, поэтому старые
+ * `tvId-season-episodeNumber` — тот же формат, что у донора, поэтому старые
  * данные читаются без переноса.
  */
 @Component({
@@ -49,8 +50,7 @@ export class SeasonPage implements OnInit {
       this.showTitle = res.showTitle;
       this.episodes = res.episodes.map((e) => ({
         ...e,
-        still: e.still,
-        watched: this.isWatched(e.id),
+        watched: this.isWatched(e.episode_number),
       }));
     } else {
       this.failed = true;
@@ -58,9 +58,9 @@ export class SeasonPage implements OnInit {
     this.loading = false;
   }
 
-  /** Отметка серии хранится в настройках по ключу `tvId-season-episode`. */
-  private isWatched(episodeId: number): boolean {
-    return this.settings.value.episodeWatched[episodeKey(this.tvId, this.seasonNumber, episodeId)] === true;
+  /** Отметка серии хранится по ключу `tvId-season-episodeNumber`. */
+  private isWatched(episodeNumber: number): boolean {
+    return this.settings.value.episodeWatched[episodeKey(this.tvId, this.seasonNumber, episodeNumber)] === true;
   }
 
   get watchedCount(): number {
@@ -75,18 +75,14 @@ export class SeasonPage implements OnInit {
     void this.router.navigate(['/tv', this.tvId]);
   }
 
-  /**
-   * Прогресс считается по фактическому числу серий сезона.
-   * Донорское «сезон = 10 серий» (episodes / 10) убрано: оно округляло
-   * на глазок и врало на мини-сериалах и аниме по 12 серий.
-   */
+  /** Прогресс считается по фактическому числу серий сезона. */
   get progressPct(): number {
     return this.episodes.length ? Math.round((this.watchedCount / this.episodes.length) * 100) : 0;
   }
 
   async toggle(ep: Episode): Promise<void> {
     const map = { ...this.settings.value.episodeWatched };
-    const key = episodeKey(this.tvId, this.seasonNumber, ep.id);
+    const key = episodeKey(this.tvId, this.seasonNumber, ep.episode_number);
     if (map[key]) {
       delete map[key];
       ep.watched = false;
