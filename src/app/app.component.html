@@ -1,16 +1,4 @@
 <ion-app (keydown)="onKey($event)">
-  <!-- Офлайн: не модалка, а тонкая плашка, данные-то на месте -->
-  <div class="kd-net-banner" *ngIf="!online" role="status" aria-live="polite">
-    Нет сети — дневник, списки и аналитика работают по сохранённым данным.
-  </div>
-
-  <!-- Обновление: только по явной кнопке, молча перезагружать нельзя -->
-  <div class="kd-update-banner kd-glass" *ngIf="updateAvailable" role="status" aria-live="polite">
-    <span>Доступна новая версия</span>
-    <ion-button size="small" fill="solid" (click)="applyUpdate()">Обновить</ion-button>
-    <ion-button size="small" fill="clear" (click)="updates.dismiss()">Позже</ion-button>
-  </div>
-
   <ion-router-outlet></ion-router-outlet>
 
   <nav class="kd-tabbar kd-glass-tabbar" *ngIf="showTabs" role="tablist" aria-label="Основная навигация">
@@ -68,19 +56,46 @@
   </nav>
 
   <!--
+    Один нижний стек вместо трёх независимых fixed-слоёв.
+
+    Почему не сверху: ion-router-outlet в Ionic абсолютно спозиционирован и
+    не участвует во flex-раскладке ion-app, поэтому «поточная» плашка над ним
+    не сдвигает шапку, а фиксированная сверху ложится на заголовок экрана —
+    именно так и было: «Дневни…» под плашкой обновления.
+
+    Сидим над таббаром: большим пальцем, и перекрывать нечего.
+  -->
+  <div
+    class="kd-bottom-stack"
+    *ngIf="!online || updateAvailable || (install && !install.standalone && !installer.dismissed)"
+  >
+    <div class="kd-strip" *ngIf="!online" role="status" aria-live="polite">
+      Нет сети — дневник, списки и аналитика работают по сохранённым данным.
+    </div>
+
+    <div class="kd-strip kd-strip--action" *ngIf="updateAvailable" role="status" aria-live="polite">
+      <span class="kd-strip-text">Доступна новая версия</span>
+      <span class="kd-strip-actions">
+        <ion-button size="small" (click)="applyUpdate()">Обновить</ion-button>
+        <ion-button size="small" fill="clear" (click)="updates.dismiss()">Позже</ion-button>
+      </span>
+    </div>
+
+  <!--
     Установка. На iOS штатного промпта нет, и это не косметика: в обычной
     вкладке Safari хранилище живёт неделю (спецификация, 12.1).
   -->
-  <div class="kd-install-hint kd-glass" *ngIf="install && !install.standalone && !installer.dismissed">
-    <div class="kd-install-text">
-      <strong>Добавьте «Кинодневник» на домашний экран</strong>
-      <span>Так приложение работает офлайн, а данные не удаляются системой.</span>
-    </div>
-    <div class="kd-install-actions">
-      <ion-button size="small" fill="solid" (click)="installApp()">
-        {{ install.promptable ? 'Установить' : 'Как установить' }}
-      </ion-button>
-      <ion-button size="small" fill="clear" (click)="installer.dismiss()">Не сейчас</ion-button>
+    <div class="kd-strip kd-strip--action" *ngIf="install && !install.standalone && !installer.dismissed">
+      <span class="kd-strip-text">
+        <strong>Добавьте «Кинодневник» на домашний экран</strong>
+        <em>Так приложение работает офлайн, а данные не удаляются системой.</em>
+      </span>
+      <span class="kd-strip-actions">
+        <ion-button size="small" (click)="installApp()">
+          {{ install.promptable ? 'Установить' : 'Как установить' }}
+        </ion-button>
+        <ion-button size="small" fill="clear" (click)="installer.dismiss()">Не сейчас</ion-button>
+      </span>
     </div>
   </div>
 </ion-app>

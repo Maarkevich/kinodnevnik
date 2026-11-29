@@ -2,34 +2,7 @@
   display: block;
 }
 
-.kd-net-banner {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1200;
-  padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
-  background: var(--kd-bg-sunken);
-  color: var(--kd-text-secondary);
-  font-size: var(--kd-fs-small);
-  text-align: center;
-  border-bottom: 1px solid var(--kd-border);
-}
 
-.kd-update-banner {
-  position: fixed;
-  top: calc(8px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1300;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(92vw, 460px);
-  padding: 8px 12px;
-  border-radius: var(--kd-r-full);
-  font-size: var(--kd-fs-small);
-}
 
 /* ── Нижняя панель ─────────────────────────────────────────────── */
 
@@ -100,45 +73,86 @@
 
 /* ── Подсказка установки ───────────────────────────────────────── */
 
-.kd-install-hint {
-  position: fixed;
-  bottom: calc(var(--kd-tabbar-h) + env(safe-area-inset-bottom) + 12px);
-  left: 12px;
-  right: 12px;
-  z-index: 1050;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--kd-r-lg);
-}
 
-.kd-install-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 200px;
-  flex: 1;
 
-  strong {
-    font-size: var(--kd-fs-small);
-    font-weight: 800;
-  }
-
-  span {
-    font-size: var(--kd-fs-micro);
-    color: var(--kd-text-secondary);
-  }
-}
-
-.kd-install-actions {
-  display: flex;
-  gap: 4px;
-}
 
 /* Компенсация фиксированных панелей в скроллящемся контенте. */
 ::ng-deep ion-content .inner-scroll {
   padding-bottom: 0;
+}
+
+/* ── Нижний стек предупреждений ─────────────────────────────────── */
+
+.kd-bottom-stack {
+  position: fixed;
+  bottom: calc(var(--kd-tabbar-h) + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  /* Сам стек кликов не перехватывает — только его плашки. */
+  pointer-events: none;
+}
+
+.kd-strip {
+  pointer-events: auto;
+  padding: 10px 14px;
+  border-radius: var(--kd-r-lg);
+  background: var(--kd-bg-elevated);
+  border: 1px solid var(--kd-border);
+  box-shadow: 0 -6px 24px -12px rgba(0, 0, 0, .7);
+  font-size: var(--kd-fs-small);
+  color: var(--kd-text-secondary);
+  line-height: 1.35;
+}
+
+.kd-strip--action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kd-strip-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  strong {
+    font-size: var(--kd-fs-small);
+    font-weight: 800;
+    color: var(--kd-text);
+  }
+
+  em {
+    font-style: normal;
+    font-size: var(--kd-fs-micro);
+    color: var(--kd-text-muted);
+  }
+}
+
+.kd-strip-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+
+  ion-button {
+    margin: 0;
+    --padding-start: 12px;
+    --padding-end: 12px;
+    font-size: var(--kd-fs-small);
+  }
+}
+
+@media (max-width: 359px) {
+  /* На самых узких экранах кнопки уходят под текст, а не режут его. */
+  .kd-strip--action {
+    flex-wrap: wrap;
+  }
 }
